@@ -1,0 +1,1772 @@
+openapi: 3.1.0
+info:
+  # Do not change the title, if the title changes, the import paths will be broken
+  title: Api
+  version: 0.1.0
+  description: API specification
+servers:
+  - url: /api/v1
+    description: Version 1 API path
+tags:
+  - name: health
+    description: Health operations
+  - name: portal
+    description: Member community portal operations
+  - name: auth
+    description: Microsoft Entra authentication and member registration
+  - name: admin
+    description: Internal registration review and role administration
+paths:
+  /healthz:
+    get:
+      operationId: healthCheck
+      tags: [health]
+      summary: Health check
+      description: Returns server health status
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+  /auth/config:
+    get:
+      operationId: getAuthConfig
+      tags: [auth]
+      summary: Check External ID and direct Workforce tenant readiness
+      responses:
+        "200":
+          description: Public readiness flags and safe setting names only; never includes values
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthReadiness"
+  /admin/external-signup-status:
+    get:
+      operationId: getAdminExternalSignupStatus
+      tags: [admin]
+      summary: Check whether External ID self-service sign-up is enabled
+      responses:
+        "200":
+          description: Safe status from a read-only check of the linked External ID flow
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExternalSignupStatus"
+        "401":
+          description: Authentication is required
+        "403":
+          description: An Admin role is required
+  /auth/login:
+    post:
+      operationId: startAuthLogin
+      tags: [auth]
+      summary: Resolve an account and start the matching Entra sign-in
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartAuthLoginRequest"
+      responses:
+        "200":
+          description: Authorization URL for the matched sign-in provider
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StartAuthLoginResult"
+        "400": { description: "Email is invalid, unknown, or ambiguous" }
+        "403": { description: "Request origin is not allowed" }
+        "429": { description: "Too many sign-in attempts" }
+        "503": { description: "Sign-in configuration or identity lookup is unavailable" }
+  /auth/me:
+    get:
+      operationId: getAuthMe
+      tags: [auth]
+      summary: Get the current signed-in application user
+      responses:
+        "200":
+          description: Current signed-in user and approval state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthMeResponse"
+        "401":
+          description: No valid session
+  /auth/logout:
+    post:
+      operationId: logoutAuthSession
+      tags: [auth]
+      summary: Revoke the current application session
+      responses:
+        "200":
+          description: Session revoked, with an optional Microsoft sign-out URL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LogoutSessionPayload"
+        "401":
+          description: No valid session
+  /registration/status:
+    get:
+      operationId: getRegistrationStatus
+      tags: [auth]
+      summary: Get the current member registration status
+      responses:
+        "200":
+          description: Member registration status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Registration"
+        "401":
+          description: No valid session
+  /registration:
+    post:
+      operationId: submitRegistration
+      tags: [auth]
+      summary: Submit a member application before External ID provisioning
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegistrationInput"
+      responses:
+        "201":
+          description: Application saved for Admin review
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Registration"
+        "400":
+          description: Invalid registration or CAPTCHA checkbox not confirmed
+        "409":
+          description: This email is already associated with an account or application
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /registration/captcha:
+    get:
+      operationId: getRegistrationCaptcha
+      tags: [auth]
+      summary: Create a short-lived text verification question for a member application
+      responses:
+        "200":
+          description: CAPTCHA image challenge
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challengeId, imageDataUrl, altText]
+                properties:
+                  challengeId: { type: string, format: uuid }
+                  imageDataUrl: { type: string, format: uri }
+                  altText: { type: string }
+        "429":
+          description: Too many CAPTCHA requests
+  /registration/captcha/verify:
+    post:
+      operationId: verifyRegistrationCaptcha
+      tags: [auth]
+      summary: Verify the text entered from a CAPTCHA image
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VerifyRegistrationCaptchaInput"
+      responses:
+        "200":
+          description: CAPTCHA verified; short-lived registration token returned
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [captchaVerificationToken]
+                properties:
+                  captchaVerificationToken: { type: string, format: uuid }
+        "400":
+          description: Invalid, expired, or incorrect CAPTCHA answer
+        "429":
+          description: Too many CAPTCHA requests
+  /registration/complete:
+    post:
+      operationId: completeExistingRegistration
+      tags: [auth]
+      summary: Complete profile details for an existing Entra member
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MemberProfileCompletionInput"
+      responses:
+        "200":
+          description: Existing member profile completed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Registration"
+        "401":
+          description: No valid session
+        "409":
+          description: Existing member cannot complete registration
+  /registration/response:
+    get:
+      operationId: getRegistrationResponseRequest
+      tags: [auth]
+      summary: Get an information request using its secure response link
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 40
+            maxLength: 64
+            pattern: "^[A-Za-z0-9_-]+$"
+      responses:
+        "200":
+          description: Current request message and link expiry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationResponseRequest"
+        "404":
+          description: Link is invalid, expired, already used, or no longer applicable
+    post:
+      operationId: submitRegistrationResponse
+      tags: [auth]
+      summary: Submit an applicant response using its secure response link
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegistrationResponseInput"
+      responses:
+        "200":
+          description: Applicant response recorded for review
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationResponseSubmitted"
+        "400":
+          description: Invalid response
+        "404":
+          description: Link is invalid, expired, already used, or no longer applicable
+  /admin/registrations:
+    get:
+      operationId: listRegistrations
+      tags: [admin]
+      summary: List customer registration requests
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [ALL, PENDING, APPROVED, REJECTED, SUSPENDED]
+            default: PENDING
+        - name: search
+          in: query
+          description: Case-insensitive search across applicant name, email, and organization.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+      responses:
+        "200":
+          description: Registrations visible to the current internal role
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Registration"
+        "403":
+          description: Insufficient internal role
+  /admin/registrations/{id}:
+    get:
+      operationId: getRegistration
+      tags: [admin]
+      summary: Get a registration and its audit history
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: localRecordSearch
+          in: query
+          required: false
+          description: Search local records by email. Omit to return the exact-email suggestion.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 320
+      responses:
+        "200":
+          description: Registration with history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationDetail"
+        "404":
+          description: Registration not found
+        "403":
+          description: Insufficient internal role
+    delete:
+      operationId: deleteRegistration
+      tags: [admin]
+      summary: Delete a member application and its linked account
+      description: Permanently deletes the application, its review history and response tokens, and its linked portal member account. The External ID identity itself is not deleted.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Application and linked portal account deleted
+        "403":
+          description: Only an Admin or Super Admin can delete registrations
+        "404":
+          description: Registration not found
+        "409":
+          description: Provisioning is in progress or account relationships are inconsistent
+  /admin/registrations/{id}/review:
+    post:
+      operationId: reviewRegistration
+      tags: [admin]
+      summary: Record a reviewer recommendation or request for information
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegistrationReviewInput"
+      responses:
+        "200":
+          description: Registration with updated audit history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationDetail"
+        "400":
+          description: Invalid review action
+        "403":
+          description: Insufficient internal role
+        "409":
+          description: Registration is not pending
+        "502":
+          description: Comment was recorded but the notification email could not be delivered
+  /admin/registrations/{id}/approve:
+    post:
+      operationId: approveRegistration
+      tags: [admin]
+      summary: Approve a customer registration
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegistrationApprovalInput"
+      responses:
+        "200":
+          description: Approved registration and profile synchronization receipt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationApprovalResult"
+        "404":
+          description: Registration not found
+        "409":
+          description: The selected local record is missing, already mapped, or otherwise unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationApprovalError"
+        "503":
+          description: External ID account verification is unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationApprovalError"
+        "403":
+          description: Insufficient internal role
+  /admin/registrations/{id}/reject:
+    post:
+      operationId: rejectRegistration
+      tags: [admin]
+      summary: Reject a customer registration
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminActionInput"
+      responses:
+        "200":
+          description: Updated registration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Registration"
+        "404":
+          description: Registration not found
+        "403":
+          description: Insufficient internal role
+  /admin/registrations/{id}/suspend:
+    post:
+      operationId: suspendRegistration
+      tags: [admin]
+      summary: Suspend an approved customer account
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminActionInput"
+      responses:
+        "200":
+          description: Updated registration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Registration"
+        "404":
+          description: Registration not found
+        "403":
+          description: Insufficient internal role
+  /admin/registrations/{id}/reactivate:
+    post:
+      operationId: reactivateRegistration
+      tags: [admin]
+      summary: Reactivate a suspended customer account
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminActionInput"
+      responses:
+        "200":
+          description: Updated registration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Registration"
+        "404":
+          description: Registration not found
+        "403":
+          description: Insufficient internal role
+  /admin/users/{id}/role:
+    put:
+      operationId: assignInternalRole
+      tags: [admin]
+      summary: Assign or remove an internal application role
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RoleAssignmentInput"
+      responses:
+        "200":
+          description: Updated internal account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Registration"
+        "404":
+          description: Internal account not found
+        "403":
+          description: Super administrator role required
+  /admin/users:
+    get:
+      operationId: listInternalUsers
+      tags: [admin]
+      summary: List verified internal accounts for role administration
+      responses:
+        "200":
+          description: Workforce-authenticated internal accounts
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Registration"
+        "403":
+          description: Super administrator role required
+  /dashboard:
+    get:
+      operationId: getDashboard
+      tags: [portal]
+      summary: Get dashboard summary
+      responses:
+        "200":
+          description: Dashboard summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DashboardSummary"
+  /profile:
+    get:
+      operationId: getProfile
+      tags: [portal]
+      summary: Get current member profile
+      responses:
+        "200":
+          description: Current profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+    patch:
+      operationId: updateProfile
+      tags: [portal]
+      summary: Update current member profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProfileUpdate"
+      responses:
+        "200":
+          description: Updated profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+        "400":
+          description: Invalid profile
+  /directory:
+    get:
+      operationId: listDirectory
+      tags: [portal]
+      summary: Search the member directory
+      parameters:
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: role
+          in: query
+          schema:
+            type: string
+        - name: location
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+      responses:
+        "200":
+          description: Directory results
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DirectoryResponse"
+  /events:
+    get:
+      operationId: listEvents
+      tags: [portal]
+      summary: List community events
+      parameters:
+        - name: search
+          in: query
+          description: Case-insensitive partial match across event name, type, description, and location.
+          schema:
+            type: string
+            maxLength: 200
+        - name: category
+          in: query
+          description: Case-insensitive exact match against the event category (stored as type).
+          schema:
+            type: string
+            maxLength: 100
+        - name: type
+          in: query
+          description: Backward-compatible alias for category.
+          schema:
+            type: string
+            maxLength: 100
+        - name: date
+          in: query
+          description: Match events on this calendar date.
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}-\d{2}$'
+        - name: dateFrom
+          in: query
+          description: Include events on or after this calendar date.
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}-\d{2}$'
+        - name: dateTo
+          in: query
+          description: Include events on or before this calendar date.
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}-\d{2}$'
+      responses:
+        "200":
+          description: Event results
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Event"
+    post:
+      operationId: createEvent
+      tags: [portal]
+      summary: Create a community event
+      description: Requires an approved internal account with event-management permission.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EventCreateRequest"
+      responses:
+        "201":
+          description: Event created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Event"
+        "400":
+          description: Invalid event data
+        "401":
+          description: Authentication required
+        "403":
+          description: The account cannot manage events
+        "503":
+          description: Event storage is temporarily unavailable
+  /events/{id}:
+    get:
+      operationId: getEvent
+      tags: [portal]
+      summary: Get complete community event details
+      description: Returns the date, time, location, description, and attendee count for an event. Requires an approved internal account with event-management permission.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            maxLength: 64
+      responses:
+        "200":
+          description: Complete event details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Event"
+        "401":
+          description: Authentication required
+        "403":
+          description: The account cannot manage events
+        "404":
+          description: Event not found
+        "503":
+          description: Event storage is temporarily unavailable
+    patch:
+      operationId: updateEvent
+      tags: [portal]
+      summary: Update a community event
+      description: Requires an approved internal account with event-management permission. Fields may be updated independently, including whether registration is enabled.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            maxLength: 64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EventUpdateRequest"
+      responses:
+        "200":
+          description: Updated event
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Event"
+        "400":
+          description: Invalid event data
+        "401":
+          description: Authentication required
+        "403":
+          description: The account cannot manage events
+        "404":
+          description: Event not found
+        "503":
+          description: Event storage is temporarily unavailable
+    delete:
+      operationId: deleteEvent
+      tags: [portal]
+      summary: Delete a community event
+      description: Requires an approved internal account with event-management permission. Associated event registrations are deleted by the database foreign key.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            maxLength: 64
+      responses:
+        "204":
+          description: Event and its registrations deleted
+        "401":
+          description: Authentication required
+        "403":
+          description: The account cannot manage events
+        "404":
+          description: Event not found
+        "503":
+          description: Event storage is temporarily unavailable
+  /events/{id}/registrations:
+    post:
+      operationId: registerForEvent
+      tags: [portal]
+      summary: Register the current external member for an event
+      description: Requires an approved, complete, active external member account. Duplicate registrations are rejected.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            maxLength: 64
+      responses:
+        "201":
+          description: Registration confirmed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventRegistrationConfirmation"
+        "400":
+          description: Invalid event ID
+        "401":
+          description: Authentication required
+        "403":
+          description: Only approved external members may register
+        "404":
+          description: Event not found
+        "409":
+          description: Registration is closed or the member is already registered
+        "503":
+          description: Registration storage is temporarily unavailable
+  /jobs:
+    get:
+      operationId: listJobs
+      tags: [portal]
+      summary: Search published career opportunities
+      parameters:
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: type
+          in: query
+          schema:
+            type: string
+        - name: types
+          in: query
+          description: Comma-separated exact job type values, for example Full-time,Contract.
+          schema:
+            type: string
+            maxLength: 500
+        - name: location
+          in: query
+          schema:
+            type: string
+        - name: category
+          in: query
+          schema:
+            type: string
+        - name: workMode
+          in: query
+          schema:
+            type: string
+            enum: [ON_SITE, REMOTE, HYBRID]
+        - name: workModes
+          in: query
+          description: Comma-separated work arrangements.
+          schema:
+            type: string
+            maxLength: 32
+            pattern: '^(ON_SITE|REMOTE|HYBRID)(,(ON_SITE|REMOTE|HYBRID))*$'
+        - name: minExperienceYears
+          in: query
+          schema:
+            type: number
+            minimum: 0
+        - name: maxExperienceYears
+          in: query
+          schema:
+            type: number
+            minimum: 0
+        - name: minSalary
+          in: query
+          schema:
+            type: number
+            minimum: 0
+        - name: maxSalary
+          in: query
+          schema:
+            type: number
+            minimum: 0
+        - name: deadlineBefore
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [latest, deadline, title]
+            default: latest
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 12
+      responses:
+        "200":
+          description: Published opportunities and pagination metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpportunityPage"
+  /jobs/{id}:
+    get:
+      operationId: getJob
+      tags: [portal]
+      summary: Get a published career opportunity
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Job detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "404":
+          description: Job not found
+  /jobs/{id}/application:
+    get:
+      operationId: getJobApplicationStatus
+      tags: [portal]
+      summary: Get the current member's application status for a job
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, maxLength: 64 }
+      responses:
+        "200":
+          description: Whether the current member has applied
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobApplicationStatus" }
+        "403":
+          description: An approved complete external member is required
+  /jobs/{id}/applications:
+    post:
+      operationId: submitJobApplication
+      tags: [portal]
+      summary: Submit an application using the current member's account profile
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, maxLength: 64 }
+      responses:
+        "201":
+          description: Application recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobApplicationSubmission" }
+        "403":
+          description: An approved complete external member is required
+        "409":
+          description: The opportunity is closed or the member has already applied
+  /admin/opportunities/summary:
+    get:
+      operationId: getAdminOpportunitySummary
+      tags: [opportunities-admin]
+      summary: Get opportunity management counts
+      responses:
+        "200":
+          description: Opportunity status totals
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpportunitySummary"
+  /admin/opportunities:
+    get:
+      operationId: listAdminOpportunities
+      tags: [opportunities-admin]
+      summary: Search all opportunities for administrators
+      parameters:
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [DRAFT, PUBLISHED, CLOSED]
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [latest, deadline, title]
+            default: latest
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: Administrable opportunities and pagination metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminOpportunityPage"
+    post:
+      operationId: createAdminOpportunity
+      tags: [opportunities-admin]
+      summary: Create an opportunity
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OpportunityInput"
+      responses:
+        "201":
+          description: Opportunity created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "400":
+          description: Opportunity fields are invalid
+  /admin/opportunities/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getAdminOpportunity
+      tags: [opportunities-admin]
+      summary: Get an opportunity including drafts
+      responses:
+        "200":
+          description: Opportunity details for administration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "404":
+          description: Opportunity not found
+    patch:
+      operationId: updateAdminOpportunity
+      tags: [opportunities-admin]
+      summary: Update an opportunity
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OpportunityInput"
+      responses:
+        "200":
+          description: Updated opportunity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "400":
+          description: Opportunity fields are invalid
+        "404":
+          description: Opportunity not found
+    delete:
+      operationId: deleteAdminOpportunity
+      tags: [opportunities-admin]
+      summary: Permanently delete an opportunity
+      responses:
+        "204":
+          description: Opportunity deleted; saved references are removed by the database
+        "404":
+          description: Opportunity not found
+  /admin/opportunities/{id}/applicants:
+    get:
+      operationId: listAdminOpportunityApplicants
+      tags: [opportunities-admin]
+      summary: List applicants for an opportunity
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, maxLength: 64 }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        "200":
+          description: Applicants and pagination metadata
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminOpportunityApplicantsPage" }
+        "400":
+          description: Invalid paging values
+        "404":
+          description: Opportunity not found
+  /admin/opportunities/{id}/applicants/{applicationUserId}:
+    patch:
+      operationId: updateAdminOpportunityApplicantStatus
+      tags: [opportunities-admin]
+      summary: Change an applicant's review status
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, maxLength: 64 }
+        - name: applicationUserId
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[1-9][0-9]{0,18}$" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateApplicantStatusInput" }
+      responses:
+        "200":
+          description: Applicant status updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpdateApplicantStatusResponse" }
+        "400":
+          description: Invalid applicant ID or status
+        "404":
+          description: Applicant not found for this opportunity
+components:
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+    HealthStatus:
+      type: object
+      properties:
+        status:
+          type: string
+      required:
+        - status
+    AuthReadiness:
+      type: object
+      required:
+        - configurationReady
+        - missingSettings
+        - invalidSettings
+        - databaseStatus
+        - databaseConfigured
+        - workforceDirectConfigured
+        - workforceMissingSettings
+        - workforceInvalidSettings
+        - singleSignInReady
+        - customerReady
+        - workforceReady
+      properties:
+        configurationReady: { type: boolean }
+        missingSettings:
+          type: array
+          items: { type: string }
+        invalidSettings:
+          type: array
+          items: { type: string }
+        databaseStatus:
+          type: string
+          enum: [not_configured, not_checked, connected, unavailable]
+        databaseConfigured: { type: boolean }
+        workforceDirectConfigured: { type: boolean }
+        workforceMissingSettings:
+          type: array
+          items: { type: string }
+        workforceInvalidSettings:
+          type: array
+          items: { type: string }
+        singleSignInReady: { type: boolean }
+        customerReady: { type: boolean }
+        workforceReady: { type: boolean }
+        externalProvisioningReady: { type: boolean }
+        externalProvisioningMissingSettings:
+          type: array
+          items: { type: string }
+    ExternalSignupStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [disabled, enabled, not_configured, unavailable]
+    StartAuthLoginRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 320
+    StartAuthLoginResult:
+      type: object
+      required: [authorizationUrl]
+      properties:
+        authorizationUrl:
+          type: string
+          format: uri
+    AuthMeResponse:
+      type: object
+      required:
+        [id, userType, applicationRole, approvalStatus, email, firstName, lastName, mobileNumber, organizationName, registrationComplete, isActive]
+      properties:
+        id: { type: string }
+        userType: { type: string, enum: [EXTERNAL, INTERNAL] }
+        applicationRole:
+          type: ["string", "null"]
+          enum: [SUPER_ADMIN, ADMIN, OPERATOR, REVIEWER, SUPPORT, null]
+        approvalStatus: { type: string, enum: [PENDING, APPROVED, REJECTED, SUSPENDED] }
+        email: { type: ["string", "null"] }
+        firstName: { type: ["string", "null"] }
+        lastName: { type: ["string", "null"] }
+        mobileNumber: { type: ["string", "null"] }
+        organizationName: { type: ["string", "null"] }
+        registrationComplete: { type: boolean }
+        isActive: { type: boolean }
+    LogoutSessionPayload:
+      type: object
+      required: [providerLogoutUrl]
+      properties:
+        providerLogoutUrl: { type: ["string", "null"] }
+    Registration:
+      type: object
+      required:
+        [id, userType, applicationRole, approvalStatus, email, firstName, lastName, mobileNumber, organizationName, registrationComplete, isActive, memberMatch]
+      properties:
+        id: { type: string }
+        userType: { type: string, enum: [EXTERNAL, INTERNAL] }
+        applicationRole:
+          type: ["string", "null"]
+          enum: [SUPER_ADMIN, ADMIN, OPERATOR, REVIEWER, SUPPORT, null]
+        approvalStatus: { type: string, enum: [PENDING, APPROVED, REJECTED, SUSPENDED] }
+        email: { type: ["string", "null"] }
+        firstName: { type: ["string", "null"] }
+        lastName: { type: ["string", "null"] }
+        mobileNumber: { type: ["string", "null"] }
+        organizationName: { type: ["string", "null"] }
+        registrationComplete: { type: boolean }
+        isActive: { type: boolean }
+        provisioningStatus:
+          type: string
+          enum: [NOT_STARTED, IN_PROGRESS, FAILED, COMPLETED, NOT_APPLICABLE]
+        memberMatch:
+          type: ["object", "null"]
+          required: [id, email, firstName, lastName, mobileNumber, organizationName, hasExternalId]
+          properties:
+            id: { type: string }
+            email: { type: string, format: email }
+            firstName: { type: string }
+            lastName: { type: string }
+            mobileNumber: { type: string }
+            organizationName: { type: string }
+            hasExternalId: { type: boolean }
+        localRecordMapping:
+          oneOf:
+            - $ref: "#/components/schemas/LocalRecord"
+            - type: "null"
+        externalAccountMatch:
+          description: Portal-known linked identity information. Email identity searches occur only after an Admin initiates approval.
+          type: object
+          required: [status, email, externalObjectId]
+          properties:
+            status:
+              type: string
+              enum: [NO_MATCH, MATCH, AMBIGUOUS, UNAVAILABLE, LINKED]
+            email: { type: string, format: email }
+            externalObjectId: { type: ["string", "null"], format: uuid }
+    LocalRecord:
+      type: object
+      required: [id, firstName, lastName, email, organizationName]
+      properties:
+        id: { type: string }
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string, maxLength: 320 }
+        organizationName: { type: string }
+    LocalRecordCandidate:
+      allOf:
+        - $ref: "#/components/schemas/LocalRecord"
+        - type: object
+          required: [available, unavailableReason]
+          properties:
+            available: { type: boolean }
+            unavailableReason: { type: ["string", "null"] }
+    RegistrationApprovalResult:
+      type: object
+      required: [registration, profileSyncReceipt]
+      properties:
+        registration:
+          $ref: "#/components/schemas/Registration"
+        profileSyncReceipt:
+          oneOf:
+            - $ref: "#/components/schemas/ProfileSyncReceipt"
+            - type: "null"
+    RegistrationApprovalError:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+        code:
+          type: string
+          enum:
+            - EXTERNAL_ACCOUNT_CONFIRMATION_REQUIRED
+            - EXTERNAL_ACCOUNT_AMBIGUOUS
+            - EXTERNAL_ACCOUNT_CHECK_UNAVAILABLE
+            - EXTERNAL_ACCOUNT_CONFIRMATION_STALE
+            - EXTERNAL_ACCOUNT_UNVERIFIED
+        externalAccountMatch:
+          type: object
+          required: [status, email, externalObjectId]
+          properties:
+            status:
+              type: string
+              enum: [NO_MATCH, MATCH, AMBIGUOUS, UNAVAILABLE, LINKED]
+            email: { type: string, format: email }
+            externalObjectId: { type: ["string", "null"], format: uuid }
+    ProfileSyncReceipt:
+      type: object
+      required: [status, fields, emailIdentityStatus]
+      properties:
+        status:
+          type: string
+          enum: [SYNCED]
+        fields:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProfileSyncField"
+        emailIdentityStatus:
+          type: string
+          enum: [UNCHANGED]
+    ProfileSyncField:
+      type: object
+      required: [field, value]
+      properties:
+        field:
+          type: string
+          enum: [firstName, lastName, mobileNumber, organizationName]
+        value: { type: string }
+    RegistrationInput:
+      type: object
+      required: [firstName, lastName, email, mobileNumber, organizationName, termsAccepted, captchaVerificationToken]
+      properties:
+        firstName: { type: string, minLength: 1, maxLength: 120 }
+        lastName: { type: string, minLength: 1, maxLength: 120 }
+        email: { type: string, format: email, maxLength: 320 }
+        mobileNumber: { type: string, minLength: 7, maxLength: 40, pattern: '^\+?[0-9\s().-]+$' }
+        organizationName: { type: string, minLength: 2, maxLength: 200 }
+        termsAccepted: { type: boolean, enum: [true] }
+        captchaVerificationToken: { type: string, format: uuid }
+    VerifyRegistrationCaptchaInput:
+      type: object
+      required: [challengeId, answer]
+      properties:
+        challengeId: { type: string, format: uuid }
+        answer: { type: string, minLength: 6, maxLength: 6, pattern: "^[A-Za-z0-9]{6}$" }
+    MemberProfileCompletionInput:
+      type: object
+      required: [mobileNumber, organizationName, termsAccepted]
+      properties:
+        mobileNumber: { type: string, minLength: 7, maxLength: 40, pattern: '^\+?[0-9\s().-]+$' }
+        organizationName: { type: string, minLength: 2, maxLength: 200 }
+        termsAccepted: { type: boolean, enum: [true] }
+    AdminActionInput:
+      type: object
+      properties:
+        reason: { type: string, maxLength: 1000 }
+    RegistrationApprovalInput:
+      type: object
+      required: [firstName, lastName, mobileNumber, organizationName]
+      properties:
+        firstName: { type: string, minLength: 1, maxLength: 120 }
+        lastName: { type: string, minLength: 1, maxLength: 120 }
+        mobileNumber: { type: string, minLength: 7, maxLength: 40 }
+        organizationName: { type: string, minLength: 2, maxLength: 200 }
+        localRecordId:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: '^[1-9][0-9]*$'
+          description: Required for pending application registrations; omit for legacy registrations.
+        reason: { type: string, maxLength: 1000 }
+        existingExternalObjectId: { type: string, format: uuid }
+    RegistrationReviewInput:
+      type: object
+      required: [action, reason]
+      properties:
+        action:
+          type: string
+          enum: [RECOMMENDED_APPROVAL, RECOMMENDED_REJECTION, REQUESTED_INFORMATION]
+        reason: { type: string, minLength: 1, maxLength: 1000 }
+    RoleAssignmentInput:
+      type: object
+      required: [applicationRole]
+      properties:
+        applicationRole:
+          type: ["string", "null"]
+          enum: [SUPER_ADMIN, ADMIN, OPERATOR, REVIEWER, SUPPORT, null]
+        reason: { type: string, maxLength: 1000 }
+    RegistrationHistoryItem:
+      type: object
+      required: [id, actorUserId, action, previousStatus, newStatus, previousRole, newRole, reason, occurredAt]
+      properties:
+        id: { type: string }
+        actorUserId: { type: ["string", "null"] }
+        action: { type: string }
+        previousStatus: { type: ["string", "null"] }
+        newStatus: { type: ["string", "null"] }
+        previousRole: { type: ["string", "null"] }
+        newRole: { type: ["string", "null"] }
+        reason: { type: ["string", "null"] }
+        occurredAt: { type: string, format: date-time }
+    RegistrationDetail:
+      type: object
+      required: [registration, history]
+      properties:
+        registration:
+          $ref: "#/components/schemas/Registration"
+        history:
+          type: array
+          items:
+            $ref: "#/components/schemas/RegistrationHistoryItem"
+        localRecordCandidates:
+          type: array
+          items:
+            $ref: "#/components/schemas/LocalRecordCandidate"
+    RegistrationResponseRequest:
+      type: object
+      required: [requestMessage, expiresAt]
+      properties:
+        requestMessage: { type: string }
+        expiresAt: { type: string, format: date-time }
+    RegistrationResponseInput:
+      type: object
+      required: [token, response]
+      properties:
+        token:
+          type: string
+          minLength: 40
+          maxLength: 64
+          pattern: "^[A-Za-z0-9_-]+$"
+        response: { type: string, minLength: 1, maxLength: 5000 }
+    RegistrationResponseSubmitted:
+      type: object
+      required: [submitted]
+      properties:
+        submitted: { type: boolean, enum: [true] }
+    Profile:
+      type: object
+      required: [id, name, role, location, bio, interests, graduationYear, completion]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        role: { type: string }
+        location: { type: string }
+        bio: { type: string }
+        interests:
+          type: array
+          items: { type: string }
+        graduationYear: { type: integer, format: int32, nullable: true }
+        avatarUrl: { type: ["string", "null"] }
+        completion: { type: integer, format: int32, minimum: 0, maximum: 100 }
+        context: { type: string }
+    ProfileUpdate:
+      type: object
+      required: [name, role, location, bio, interests, graduationYear]
+      properties:
+        name: { type: string }
+        role: { type: string }
+        location: { type: string }
+        bio: { type: string }
+        interests:
+          type: array
+          items: { type: string }
+        graduationYear: { type: integer, format: int32, minimum: 1900, maximum: 2200, nullable: true }
+        avatarUrl: { type: ["string", "null"] }
+    DirectoryMember:
+      type: object
+      required: [id, name, role, location, bio, graduationYear, verified, latitude, longitude, distance]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        role: { type: string }
+        location: { type: string }
+        bio: { type: string }
+        graduationYear: { type: integer, format: int32 }
+        avatarUrl: { type: ["string", "null"] }
+        verified: { type: boolean }
+        latitude: { type: ["number", "null"] }
+        longitude: { type: ["number", "null"] }
+        distance: { type: ["number", "null"] }
+        focus:
+          type: array
+          items: { type: string }
+    DirectoryResponse:
+      type: object
+      required: [members, total, page]
+      properties:
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/DirectoryMember"
+        total: { type: integer, format: int32 }
+        page: { type: integer, format: int32 }
+    Event:
+      type: object
+      required: [id, title, type, date, time, location, isVirtual, description, registrationEnabled]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        type: { type: string }
+        date:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+          description: Calendar date in YYYY-MM-DD format.
+        time: { type: string }
+        location: { type: string }
+        isVirtual: { type: boolean }
+        description: { type: string }
+        attendees: { type: integer, format: int32, description: Internal-member-only attendee total. }
+        registrationCount: { type: integer, format: int32, description: Internal-member-only count of persisted member registrations. }
+        registrationEnabled: { type: boolean, description: Whether members may register for this event. }
+        accent: { type: string }
+    EventRegistrationConfirmation:
+      type: object
+      required: [eventId, status, message, registeredAt]
+      properties:
+        eventId: { type: string }
+        status: { type: string, enum: [REGISTERED] }
+        message: { type: string }
+        registeredAt: { type: string, format: date-time }
+    EventCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [title, type, date, time, location, description]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 240 }
+        type: { type: string, minLength: 1, maxLength: 100 }
+        date:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+          description: Calendar date in YYYY-MM-DD format.
+        time: { type: string, minLength: 1, maxLength: 120 }
+        location: { type: string, minLength: 1, maxLength: 240 }
+        isVirtual: { type: boolean, default: false }
+        description: { type: string, minLength: 1 }
+        registrationEnabled: { type: boolean, default: true }
+        accent: { type: string, minLength: 1, maxLength: 40 }
+    EventUpdateRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title: { type: string, minLength: 1, maxLength: 240 }
+        type: { type: string, minLength: 1, maxLength: 100 }
+        date:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+          description: Calendar date in YYYY-MM-DD format.
+        time: { type: string, minLength: 1, maxLength: 120 }
+        location: { type: string, minLength: 1, maxLength: 240 }
+        isVirtual: { type: boolean }
+        description: { type: string, minLength: 1 }
+        registrationEnabled: { type: boolean }
+        accent: { type: string, minLength: 1, maxLength: 40 }
+    Job:
+      type: object
+      required:
+        [id, title, company, companyLogoUrl, category, location, type, workMode, posted, publishedAt, summary, description, responsibilities, requiredSkills, education, minExperienceYears, maxExperienceYears, salaryMin, salaryMax, salaryCurrency, benefits, vacancies, applicationStartDate, applicationDeadline, applicationUrl, contactEmail, applicationInstructions, status, featured, tags, logo, createdAt, createdBy, updatedAt, updatedBy]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        company: { type: string }
+        companyLogoUrl: { type: ["string", "null"], format: uri }
+        category: { type: ["string", "null"] }
+        location: { type: string }
+        type: { type: string }
+        workMode:
+          type: ["string", "null"]
+          enum: [ON_SITE, REMOTE, HYBRID, null]
+        posted: { type: string }
+        publishedAt: { type: ["string", "null"], format: date-time }
+        summary: { type: ["string", "null"] }
+        description: { type: string }
+        responsibilities:
+          type: array
+          items: { type: string }
+        requiredSkills:
+          type: array
+          items: { type: string }
+        education: { type: ["string", "null"] }
+        minExperienceYears: { type: ["number", "null"] }
+        maxExperienceYears: { type: ["number", "null"] }
+        salaryMin: { type: ["number", "null"] }
+        salaryMax: { type: ["number", "null"] }
+        salaryCurrency: { type: ["string", "null"] }
+        benefits:
+          type: array
+          items: { type: string }
+        vacancies: { type: ["integer", "null"], format: int32 }
+        applicationStartDate: { type: ["string", "null"], format: date }
+        applicationDeadline: { type: ["string", "null"], format: date }
+        applicationUrl: { type: ["string", "null"], format: uri }
+        contactEmail: { type: ["string", "null"], format: email }
+        applicationInstructions: { type: ["string", "null"] }
+        status: { type: string, enum: [DRAFT, PUBLISHED, CLOSED] }
+        featured: { type: boolean }
+        tags:
+          type: array
+          items: { type: string }
+        logo: { type: string }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: ["string", "null"] }
+        updatedAt: { type: string, format: date-time }
+        updatedBy: { type: ["string", "null"] }
+    OpportunityInput:
+      type: object
+      required: [title, company, location, type, workMode, description, status]
+      properties:
+        title: { type: string, minLength: 2, maxLength: 240 }
+        company: { type: string, minLength: 2, maxLength: 200 }
+        companyLogoUrl: { type: ["string", "null"], format: uri }
+        category: { type: ["string", "null"], maxLength: 120 }
+        location: { type: string, minLength: 2, maxLength: 240 }
+        type: { type: string, minLength: 2, maxLength: 100 }
+        workMode: { type: string, enum: [ON_SITE, REMOTE, HYBRID] }
+        summary: { type: ["string", "null"], maxLength: 1000 }
+        description: { type: string, minLength: 20, maxLength: 20000 }
+        responsibilities:
+          type: array
+          items: { type: string, maxLength: 1000 }
+          maxItems: 30
+        requiredSkills:
+          type: array
+          items: { type: string, maxLength: 120 }
+          maxItems: 40
+        education: { type: ["string", "null"], maxLength: 500 }
+        minExperienceYears: { type: ["number", "null"], minimum: 0, maximum: 80 }
+        maxExperienceYears: { type: ["number", "null"], minimum: 0, maximum: 80 }
+        salaryMin: { type: ["number", "null"], minimum: 0 }
+        salaryMax: { type: ["number", "null"], minimum: 0 }
+        salaryCurrency: { type: ["string", "null"], pattern: "^[A-Z]{3}$" }
+        benefits:
+          type: array
+          items: { type: string, maxLength: 500 }
+          maxItems: 30
+        vacancies: { type: ["integer", "null"], minimum: 1, maximum: 100000 }
+        applicationStartDate: { type: ["string", "null"], format: date }
+        applicationDeadline: { type: ["string", "null"], format: date }
+        applicationUrl: { type: ["string", "null"], format: uri, maxLength: 2048 }
+        contactEmail: { type: ["string", "null"], format: email, maxLength: 320 }
+        applicationInstructions: { type: ["string", "null"], maxLength: 2000 }
+        status: { type: string, enum: [DRAFT, PUBLISHED, CLOSED] }
+        featured: { type: boolean, default: false }
+        tags:
+          type: array
+          items: { type: string, maxLength: 120 }
+          maxItems: 40
+    OpportunityPage:
+      type: object
+      required: [items, total, page, pageSize, totalPages]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Job" }
+        total: { type: integer, format: int32 }
+        page: { type: integer, format: int32 }
+        pageSize: { type: integer, format: int32 }
+        totalPages: { type: integer, format: int32 }
+    AdminOpportunity:
+      allOf:
+        - $ref: "#/components/schemas/Job"
+        - type: object
+          required: [applicantCount]
+          properties:
+            applicantCount: { type: integer, format: int32, minimum: 0 }
+    AdminOpportunityPage:
+      type: object
+      required: [items, total, page, pageSize, totalPages]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AdminOpportunity" }
+        total: { type: integer, format: int32 }
+        page: { type: integer, format: int32 }
+        pageSize: { type: integer, format: int32 }
+        totalPages: { type: integer, format: int32 }
+    JobApplicationStatus:
+      type: object
+      required: [opportunityId, applied, appliedAt]
+      properties:
+        opportunityId: { type: string }
+        applied: { type: boolean }
+        appliedAt: { type: ["string", "null"], format: date-time }
+    JobApplicationSubmission:
+      type: object
+      required: [opportunityId, status, appliedAt]
+      properties:
+        opportunityId: { type: string }
+        status: { type: string, enum: [APPLIED] }
+        appliedAt: { type: string, format: date-time }
+    AdminOpportunityApplicant:
+      type: object
+      required: [applicationUserId, firstName, lastName, email, mobileNumber, organizationName, appliedAt, status]
+      properties:
+        applicationUserId: { type: string }
+        firstName: { type: ["string", "null"] }
+        lastName: { type: ["string", "null"] }
+        email: { type: ["string", "null"], format: email }
+        mobileNumber: { type: ["string", "null"] }
+        organizationName: { type: ["string", "null"] }
+        appliedAt: { type: string, format: date-time }
+        status: { $ref: "#/components/schemas/ApplicantReviewStatus" }
+    ApplicantReviewStatus:
+      type: string
+      enum: [APPLIED, REVIEWING, SHORTLISTED, REJECTED]
+    UpdateApplicantStatusInput:
+      type: object
+      required: [status]
+      properties:
+        status: { $ref: "#/components/schemas/ApplicantReviewStatus" }
+    UpdateApplicantStatusResponse:
+      type: object
+      required: [opportunityId, applicationUserId, status]
+      properties:
+        opportunityId: { type: string }
+        applicationUserId: { type: string }
+        status: { $ref: "#/components/schemas/ApplicantReviewStatus" }
+    AdminOpportunityApplicantsPage:
+      type: object
+      required: [items, total, page, pageSize, totalPages]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AdminOpportunityApplicant" }
+        total: { type: integer, format: int32 }
+        page: { type: integer, format: int32 }
+        pageSize: { type: integer, format: int32 }
+        totalPages: { type: integer, format: int32 }
+    OpportunitySummary:
+      type: object
+      required: [total, published, drafts, closedOrExpired]
+      properties:
+        total: { type: integer, format: int32 }
+        published: { type: integer, format: int32 }
+        drafts: { type: integer, format: int32 }
+        closedOrExpired: { type: integer, format: int32 }
+    DashboardSummary:
+      type: object
+      required: [profile, recentJobs, upcomingEvents, stats]
+      properties:
+        profile:
+          $ref: "#/components/schemas/Profile"
+        recentJobs:
+          type: array
+          items:
+            $ref: "#/components/schemas/Job"
+        upcomingEvents:
+          type: array
+          items:
+            $ref: "#/components/schemas/Event"
+        stats:
+          type: object
+          required: [directoryMembers, upcomingEvents, openOpportunities]
+          properties:
+            directoryMembers: { type: integer, format: int32 }
+            upcomingEvents: { type: integer, format: int32 }
+            openOpportunities: { type: integer, format: int32 }
+
