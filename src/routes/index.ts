@@ -5,12 +5,12 @@ import healthRouter from "./health";
 import portalRouter from "./portal";
 
 const router: IRouter = Router();
-router.use("/",(req,res) => {
-  res.send({
+router.get('/', (req, res) => {
+  res.json({
     success: true,
-    message: "Welcome to JKCF API",
-  })
-})
+    message: 'Welcome to JKCF API',
+  });
+});
 router.use(API_V1_PREFIX, authRouter, healthRouter, portalRouter);
 
 export default router;
