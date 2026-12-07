@@ -11,7 +11,7 @@ resources:
 
 variables:
   dockerRegistryServiceConnection: 'a0397ab2-88df-4dc1-9a5d-910a20e8e2db'
-  azureSubscription: 'REPLACE_WITH_AZURE_SERVICE_CONNECTION_NAME'
+  azureSubscription: 'jkcf-azure-deployment'
   imageRepository: 'jkcfapi'
   containerRegistry: 'jkcfarc2026.azurecr.io'
   dockerfilePath: '$(Build.SourcesDirectory)/Dockerfile'
