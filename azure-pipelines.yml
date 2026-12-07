@@ -10,7 +10,7 @@ resources:
 - repo: self
 
 variables:
-  dockerRegistryServiceConnection: 'a0397ab2-88df-4dc1-9a5d-910a20e8e2db'
+  dockerRegistryServiceConnection: 'jkcf-acr-connection'
   azureSubscription: 'jkcf-azure-deployment'
   imageRepository: 'jkcfapi'
   containerRegistry: 'jkcfarc2026.azurecr.io'
